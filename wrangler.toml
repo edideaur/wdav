@@ -1,0 +1,11 @@
+name = "stash"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+
+# [vars]
+# B2_BASE_URL = "https://b2.yekub2026.com/file/ediddy"
+# DAV_ROOT    = "/"   # mount prefix — "/" (default), "/files", "/whatever"
+
+# Set secrets with:
+#   wrangler secret put DAV_USERNAME
+#   wrangler secret put DAV_PASSWORD

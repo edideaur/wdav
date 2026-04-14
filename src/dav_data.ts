@@ -1,4 +1,4 @@
-// _dav_data.ts — WebDAV XML helpers + live B2 index.json fetcher
+// src/dav_data.ts — WebDAV XML helpers + live B2 index.json fetcher
 
 export interface B2Index {
   dirs: string[];
@@ -42,6 +42,14 @@ export function guessMime(name: string): string {
   } as Record<string, string>)[ext] ?? "application/octet-stream";
 }
 
+// Build an href that mirrors the URL the client actually used.
+// davRoot is the normalized mount prefix (e.g. "", "/files", "/whatever").
+function davHref(davRoot: string, vPath: string, isDir: boolean): string {
+  const trail = isDir ? "/" : "";
+  if (!vPath) return davRoot + "/" + trail;
+  return `${davRoot}/${encodePath(vPath)}${trail}`;
+}
+
 interface PropEntry {
   href: string;
   isDir: boolean;
@@ -74,40 +82,39 @@ function multistatus(parts: string[]): string {
   return `<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:">${parts.join("")}\n</D:multistatus>`;
 }
 
-// ── PROPFIND — called live per request ───────────────────────────────────────
+const DAV_XML_HEADERS = {
+  "Content-Type": "application/xml; charset=utf-8",
+  "DAV": "1, 2",
+  "MS-Author-Via": "DAV",
+};
 
+// davRoot: normalized mount prefix without trailing slash ("" = root, "/files", "/whatever")
 export async function PROPFIND(
   baseUrl: string,
   vPath: string,
   depth: string,
+  davRoot: string,
 ): Promise<Response> {
-  const DAV_HEADERS = {
-    "Content-Type": "application/xml; charset=utf-8",
-    "DAV": "1, 2",
-    "MS-Author-Via": "DAV",
-  };
-
   // Try path as a directory
   const index = await fetchIndex(baseUrl, vPath);
   if (index) {
-    const selfHref = "/files/" + (vPath ? encodePath(vPath) + "/" : "");
     const selfName = vPath ? vPath.split("/").pop()! : "";
     const parts: string[] = [
-      propResponse({ href: selfHref, isDir: true, name: selfName || "/", mtime: null }),
+      propResponse({ href: davHref(davRoot, vPath, true), isDir: true, name: selfName || "/", mtime: null }),
     ];
 
     if (depth !== "0") {
       for (const dir of index.dirs ?? []) {
         const cp = vPath ? `${vPath}/${dir}` : dir;
-        parts.push(propResponse({ href: "/files/" + encodePath(cp) + "/", isDir: true, name: dir, mtime: null }));
+        parts.push(propResponse({ href: davHref(davRoot, cp, true), isDir: true, name: dir, mtime: null }));
       }
       for (const file of index.files ?? []) {
         const cp = vPath ? `${vPath}/${file.name}` : file.name;
-        parts.push(propResponse({ href: "/files/" + encodePath(cp), isDir: false, name: file.name, size: file.size, mtime: file.mtime }));
+        parts.push(propResponse({ href: davHref(davRoot, cp, false), isDir: false, name: file.name, size: file.size, mtime: file.mtime }));
       }
     }
 
-    return new Response(multistatus(parts), { status: 207, headers: DAV_HEADERS });
+    return new Response(multistatus(parts), { status: 207, headers: DAV_XML_HEADERS });
   }
 
   // Try path as a file — look up in parent index
@@ -119,8 +126,8 @@ export async function PROPFIND(
   if (parentIndex) {
     const f = parentIndex.files?.find(f => f.name === fileName);
     if (f) {
-      const parts = [propResponse({ href: "/files/" + encodePath(vPath), isDir: false, name: f.name, size: f.size, mtime: f.mtime })];
-      return new Response(multistatus(parts), { status: 207, headers: DAV_HEADERS });
+      const parts = [propResponse({ href: davHref(davRoot, vPath, false), isDir: false, name: f.name, size: f.size, mtime: f.mtime })];
+      return new Response(multistatus(parts), { status: 207, headers: DAV_XML_HEADERS });
     }
   }
 
